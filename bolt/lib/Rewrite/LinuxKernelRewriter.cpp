@@ -476,8 +476,8 @@ void LinuxKernelRewriter::processLKKSymtab(bool IsGPL) {
     SectionName = "__ksymtab_gpl";
   ErrorOr<BinarySection &> SectionOrError =
       BC.getUniqueSectionByName(SectionName);
-  assert(SectionOrError &&
-         "__ksymtab[_gpl] section not found in Linux Kernel binary");
+  if (!SectionOrError)
+    return;
   const uint64_t SectionSize = SectionOrError->getSize();
   const uint64_t SectionAddress = SectionOrError->getAddress();
   assert((SectionSize % 4) == 0 &&
