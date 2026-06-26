@@ -47,14 +47,15 @@ _start:
   .size _start, .-_start
 
 
-## Bug table.
+## Bug table: 16-byte entries (x86-64 struct bug_entry with HAVE_ARCH_BUG_FORMAT).
+##   s32 bug_addr_disp, s32 format_disp, s32 file_disp, u16 line, u16 flags
   .section __bug_table,"a",@progbits
 1:
-  .long .L0 - .  # instruction
-  .org 1b + 12
+  .long .L0 - .  # bug_addr_disp
+  .org 1b + 16
 2:
-  .long .L1 - .  # instruction
-  .org 2b + 12
+  .long .L1 - .  # bug_addr_disp
+  .org 2b + 16
 
 ## Linux kernel version
   .rodata
@@ -67,4 +68,3 @@ linux_banner:
 
 ## Fake Linux Kernel sections.
   .section __ksymtab,"a",@progbits
-  .section __ksymtab_gpl,"a",@progbits
