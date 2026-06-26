@@ -267,8 +267,7 @@ class LinuxKernelRewriter final : public MetadataRewriter {
   /// Section containing Linux bug table.
   ErrorOr<BinarySection &> BugTableSection = std::errc::bad_address;
 
-  /// Size of bug_entry struct.
-  static constexpr size_t BUG_TABLE_ENTRY_SIZE = 12;
+  size_t BugTableEntrySize = 0;
 
   /// List of bug entries per function.
   using FunctionBugListType =
@@ -1306,9 +1305,37 @@ Error LinuxKernelRewriter::readBugTable() {
   if (!BugTableSection)
     return Error::success();
 
-  if (BugTableSection->getSize() % BUG_TABLE_ENTRY_SIZE)
+  const uint64_t SecSize = BugTableSection->getSize();
+  const bool Div12 = SecSize % 12 == 0;
+  const bool Div16 = SecSize % 16 == 0;
+  if (!Div12 && !Div16)
     return createStringError(errc::executable_format_error,
                              "bug table size error");
+
+  auto CountResolvedEntries = [&](size_t EntrySize) {
+    unsigned Resolved = 0;
+    AddressExtractor AE(BugTableSection->getContents(),
+                        BugTableSection->getAddress(),
+                        BC.AsmInfo->isLittleEndian());
+    AddressExtractor::Cursor C(0);
+    while (C && C.tell() < SecSize) {
+      const uint64_t Pos = C.tell();
+      const uint64_t InstAddress = AE.getPCRelAddress32(C);
+      C.seek(Pos + EntrySize);
+      if (BC.getBinaryFunctionContainingAddress(InstAddress))
+        ++Resolved;
+    }
+    consumeError(C.takeError());
+    return Resolved;
+  };
+
+  if (Div16 && !Div12)
+    BugTableEntrySize = 16;
+  else if (Div12 && !Div16)
+    BugTableEntrySize = 12;
+  else
+    BugTableEntrySize =
+        CountResolvedEntries(16) >= CountResolvedEntries(12) ? 16 : 12;
 
   AddressExtractor AE(BugTableSection->getContents(),
                       BugTableSection->getAddress(),
@@ -1318,7 +1345,7 @@ Error LinuxKernelRewriter::readBugTable() {
   while (Cursor && Cursor.tell() < BugTableSection->getSize()) {
     const uint64_t Pos = Cursor.tell();
     const uint64_t InstAddress = AE.getPCRelAddress32(Cursor);
-    Cursor.seek(Pos + BUG_TABLE_ENTRY_SIZE);
+    Cursor.seek(Pos + BugTableEntrySize);
 
     if (!Cursor)
       return createStringError(errc::executable_format_error,
@@ -1378,7 +1405,7 @@ Error LinuxKernelRewriter::rewriteBugTable() {
         // Create a relocation entry for this bug entry.
         MCSymbol *Label =
             BC.MIB->getOrCreateInstLabel(Inst, "__BUG_", BC.Ctx.get());
-        const uint64_t EntryOffset = (ID - 1) * BUG_TABLE_ENTRY_SIZE;
+        const uint64_t EntryOffset = (ID - 1) * BugTableEntrySize;
         BugTableSection->addRelocation(EntryOffset, Label, ELF::R_X86_64_PC32,
                                        /*Addend*/ 0);
       }
@@ -1388,7 +1415,7 @@ Error LinuxKernelRewriter::rewriteBugTable() {
     // result of DCE, but setting their instruction address to zero.
     for (const uint32_t ID : FunctionBugList[&BF]) {
       if (!EmittedIDs.count(ID)) {
-        const uint64_t EntryOffset = (ID - 1) * BUG_TABLE_ENTRY_SIZE;
+        const uint64_t EntryOffset = (ID - 1) * BugTableEntrySize;
         BugTableSection->addRelocation(EntryOffset, nullptr, ELF::R_X86_64_PC32,
                                        /*Addend*/ 0);
       }
